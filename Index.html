@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Seb Sandbox</title>
+<style>
+:root{--bg:rgba(12,16,24,.88);--line:#39465c;--accent:#67e8f9;--txt:#eef5ff}
+*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#101722;color:var(--txt);font:14px system-ui,Segoe UI,sans-serif}
+#hud{position:fixed;inset:0;pointer-events:none}
+.panel{pointer-events:auto;position:absolute;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;backdrop-filter:blur(12px);box-shadow:0 10px 30px #0007}
+#menu{top:14px;left:14px;width:270px;max-height:calc(100vh - 28px);overflow:auto}
+h1{font-size:21px;letter-spacing:2px;margin:0 0 3px;color:var(--accent)}
+.sub{color:#9eacc1;font-size:12px;margin-bottom:12px}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:1.4px;color:#9eacc1;margin:14px 0 7px}
+button,.filebtn{border:1px solid #46566e;background:#202d40;color:var(--txt);padding:9px 10px;border-radius:8px;cursor:pointer;font-weight:600}
+button:hover,.filebtn:hover{border-color:var(--accent);background:#263b50}
+button:active{transform:translateY(1px)}.wide{width:100%;margin:3px 0}
+.row{display:flex;gap:6px}.row>*{flex:1}
+#status{position:absolute;bottom:15px;left:50%;transform:translateX(-50%);padding:8px 13px;border-radius:20px;background:#101722c9;border:1px solid #526078;color:#d8e7f8;white-space:nowrap}
+#crosshair{position:absolute;left:50%;top:50%;width:12px;height:12px;transform:translate(-50%,-50%);border:1px solid #fff9;border-radius:50%;box-shadow:0 0 5px #000}
+#weapon{position:absolute;right:20px;bottom:18px;text-align:right;text-shadow:0 2px 6px #000}
+#weapon strong{font-size:19px;color:var(--accent)}
+#help{position:absolute;right:14px;top:14px;max-width:245px;font-size:12px;line-height:1.6;color:#d5dfed}
+#modelInput{display:none}
+#vrNotice{color:#a8b8cc;font-size:11px;line-height:1.4;margin-top:8px}
+#toast{position:absolute;top:20px;left:50%;transform:translateX(-50%);padding:9px 14px;background:#17283b;border:1px solid #54708d;border-radius:8px;opacity:0;transition:opacity .2s}
+#toast.show{opacity:1}
+@media(max-width:650px){#menu{width:225px;padding:10px}#help{display:none}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="hud">
+ <section id="menu" class="panel">
+  <h1>SEB SANDBOX</h1><div class="sub">VR PHYSICS PLAYGROUND · PROTOTYPE</div>
+  <div class="row"><button id="spawnBox">Spawn crate</button><button id="spawnBall">Spawn ball</button></div>
+  <h2>Weapons</h2>
+  <div class="row"><button data-gun="Pistol">Pistol</button><button data-gun="Blaster">Blaster</button></div>
+  <button class="wide" id="fireBtn">Fire weapon</button>
+  <h2>Custom NPCs</h2>
+  <button class="wide" id="importBtn">Import OBJ model</button>
+  <input id="modelInput" type="file" accept=".obj">
+  <div class="row"><button id="spawnDummy">Spawn dummy</button><button id="clearNPCs">Clear NPCs</button></div>
+  <h2>World</h2>
+  <div class="row"><button id="reset">Reset props</button><button id="menuToggle">Hide menu</button></div>
+  <div id="vrNotice">Desktop: WASD + mouse, click to lock pointer. VR: use “Enter VR” when served from a secure context. OBJ imports are static meshes; OBJ does not carry skeletal rig data.</div>
+ </section>
+ <div id="help" class="panel">DESKTOP CONTROLS<br>WASD — Move<br>Mouse — Look<br>Left click / Fire — Shoot<br>Click menu buttons to spawn objects<br><br>VR<br>Enter VR — headset mode<br>Point and press trigger to shoot</div>
+ <div id="crosshair"></div>
+ <div id="weapon"><strong id="gunName">PISTOL</strong><br><span id="ammo">SANDBOX MODE</span></div>
+ <div id="status">Ready — welcome to Seb Sandbox</div>
+ <div id="toast"></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8bb6cf);
+scene.fog = new THREE.Fog(0x8bb6cf, 22, 65);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, .1, 150);
+camera.position.set(0,1.7,7);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+const vrButton = VRButton.createButton(renderer);
+vrButton.style.position='fixed';vrButton.style.bottom='15px';vrButton.style.right='15px';
+document.body.appendChild(vrButton);
+
+scene.add(new THREE.HemisphereLight(0xe4f6ff,0x526044,2));
+const sun = new THREE.DirectionalLight(0xffffff,2.1);
+sun.position.set(-7,13,8);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);scene.add(sun);
+
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(100,100),new THREE.MeshStandardMaterial({color:0x596b58,roughness:1}));
+floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
+const grid = new THREE.GridHelper(100,100,0x9ab3a0,0x718776);grid.position.y=.012;scene.add(grid);
+
+const world = new THREE.Group();scene.add(world);
+const npcGroup = new THREE.Group();scene.add(npcGroup);
+const props=[],npcs=[];
+const matBox = new THREE.MeshStandardMaterial({color:0xb87842,roughness:.8});
+const matBall = new THREE.MeshStandardMaterial({color:0x39a8c9,metalness:.25,roughness:.3});
+const raycaster = new THREE.Raycaster();
+const clock = new THREE.Clock();
+
+// Camera-mounted low-poly weapon model.
+const weaponRig = new THREE.Group();
+camera.add(weaponRig);
+weaponRig.position.set(0.34, -0.29, -0.62);
+weaponRig.rotation.set(-0.04, -0.10, 0);
+const weaponParts = new THREE.Group();
+weaponRig.add(weaponParts);
+
+const pistolDark = new THREE.MeshStandardMaterial({color:0x202a36, metalness:0.72, roughness:0.3});
+const pistolSlide = new THREE.MeshStandardMaterial({color:0x667789, metalness:0.82, roughness:0.24});
+const pistolGrip = new THREE.MeshStandardMaterial({color:0x151b23, roughness:0.88});
+const pistolAccent = new THREE.MeshStandardMaterial({color:0x67e8f9, metalness:0.45, roughness:0.32});
+
+function makeWeaponPart(geometry, material, position, rotation){
+ const mesh=new THREE.Mesh(geometry,material);
+ mesh.position.set(...position);
+ if(rotation)mesh.rotation.set(...rotation);
+ mesh.castShadow=true;mesh.receiveShadow=true;weaponParts.add(mesh);
+ return mesh;
+}
+function buildPistol(){
+ weaponParts.clear();
+ makeWeaponPart(new THREE.BoxGeometry(.17,.14,.48),pistolSlide,[0,.055,-.13]);
+ makeWeaponPart(new THREE.CylinderGeometry(.035,.035,.23,12),pistolDark,[0,.055,-.47],[Math.PI/2,0,0]);
+ makeWeaponPart(new THREE.CylinderGeometry(.045,.045,.025,16),pistolDark,[0,.055,-.585],[Math.PI/2,0,0]);
+ makeWeaponPart(new THREE.BoxGeometry(.19,.09,.34),pistolDark,[0,-.055,-.12]);
+ makeWeaponPart(new THREE.BoxGeometry(.13,.28,.16),pistolGrip,[0,-.22,.015],[.22,0,-.12]);
+ makeWeaponPart(new THREE.BoxGeometry(.175,.025,.22),pistolDark,[0,-.115,-.17]);
+ makeWeaponPart(new THREE.TorusGeometry(.065,.009,6,16,Math.PI),pistolSlide,[0,-.13,-.08],[Math.PI/2,0,0]);
+ makeWeaponPart(new THREE.BoxGeometry(.018,.055,.018),pistolAccent,[0,.132,-.15]);
+ makeWeaponPart(new THREE.BoxGeometry(.035,.025,.035),pistolDark,[0,.14,-.34]);
+ makeWeaponPart(new THREE.BoxGeometry(.035,.025,.035),pistolDark,[0,.14,.045]);
+}
+function buildBlaster(){
+ weaponParts.clear();
+ const body=new THREE.MeshStandardMaterial({color:0x25394d,metalness:.55,roughness:.28});
+ const glow=new THREE.MeshStandardMaterial({color:0x39d9f2,emissive:0x087d9a,emissiveIntensity:1.6,metalness:.3});
+ makeWeaponPart(new THREE.BoxGeometry(.23,.19,.53),body,[0,.025,-.15]);
+ makeWeaponPart(new THREE.CylinderGeometry(.075,.09,.24,12),body,[0,.025,-.52],[Math.PI/2,0,0]);
+ makeWeaponPart(new THREE.CylinderGeometry(.055,.055,.025,16),glow,[0,.025,-.645],[Math.PI/2,0,0]);
+ makeWeaponPart(new THREE.BoxGeometry(.15,.27,.17),pistolGrip,[0,-.19,.015],[.18,0,-.1]);
+ makeWeaponPart(new THREE.BoxGeometry(.25,.045,.18),glow,[0,.14,-.12]);
+ makeWeaponPart(new THREE.BoxGeometry(.035,.035,.35),glow,[.135,.02,-.16]);
+ makeWeaponPart(new THREE.BoxGeometry(.035,.035,.35),glow,[-.135,.02,-.16]);
+}
+buildPistol();
+let yaw=0,pitch=0,locked=false,activeGun='Pistol',hiddenMenu=false;
+const keys={};
+const velocity=new THREE.Vector3();
+const player=new THREE.Vector3(0,0,7);
+const dummyMat=new THREE.MeshStandardMaterial({color:0xd7a36c,roughness:.7});
+const gunName=document.querySelector('#gunName');
+const status=document.querySelector('#status');
+const toast=document.querySelector('#toast');
+function say(s){status.textContent=s;toast.textContent=s;toast.classList.add('show');setTimeout(()=>toast.classList.remove('show'),1700)}
+function addProp(mesh){mesh.castShadow=true;mesh.receiveShadow=true;world.add(mesh);props.push(mesh);mesh.userData.vel=new THREE.Vector3((Math.random()-.5)*1.2,0,(Math.random()-.5)*1.2);say('Spawned '+mesh.userData.kind)}
+function spawnBox(){const m=new THREE.Mesh(new THREE.BoxGeometry(.65,.65,.65),matBox.clone());m.position.set(player.x,1.2,player.z-2.3);m.userData.kind='crate';addProp(m)}
+function spawnBall(){const m=new THREE.Mesh(new THREE.SphereGeometry(.34,24,16),matBall.clone());m.position.set(player.x,1.3,player.z-2.3);m.userData.kind='ball';addProp(m)}
+function spawnDummy(){
+ const g=new THREE.Group();g.name='Sandbox NPC';
+ const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.28,.72,5,10),dummyMat.clone());torso.position.y=1.15;g.add(torso);
+ const head=new THREE.Mesh(new THREE.SphereGeometry(.23,20,16),new THREE.MeshStandardMaterial({color:0xe0b98e}));head.position.y=1.83;g.add(head);
+ for(const x of [-.38,.38]){const arm=new THREE.Mesh(new THREE.CapsuleGeometry(.09,.55,4,8),dummyMat);arm.position.set(x,1.28,0);arm.rotation.z=x*.7;g.add(arm);
+ const leg=new THREE.Mesh(new THREE.CapsuleGeometry(.12,.58,4,8),new THREE.MeshStandardMaterial({color:0x334a71}));leg.position.set(x*.55,.42,0);g.add(leg)}
+ g.position.set(player.x+(Math.random()-.5)*2,0,player.z-3);g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.userData.npcRoot=g}});npcGroup.add(g);npcs.push(g);say('Spawned sandbox dummy');
+}
+function shoot(origin,direction){
+ weaponRig.position.z=-0.565;weaponRig.rotation.x=.015;
+ raycaster.set(origin,direction);raycaster.far=60;
+ const targets=[];world.traverse(o=>{if(o.isMesh)targets.push(o)});npcGroup.traverse(o=>{if(o.isMesh)targets.push(o)});
+ const hits=raycaster.intersectObjects(targets,false);
+ const end=hits.length?hits[0].point:origin.clone().add(direction.clone().multiplyScalar(35));
+ const points=[origin.clone(),end.clone()];
+ const geo=new THREE.BufferGeometry().setFromPoints(points);
+ const line=new THREE.Line(geo,new THREE.LineBasicMaterial({color:activeGun==='Pistol'?0xffdf87:0x70efff}));
+ scene.add(line);setTimeout(()=>{scene.remove(line);geo.dispose()},90);
+ if(hits.length){
+  const obj=hits[0].object;const root=obj.userData.npcRoot;
+  if(root){root.userData.hit=(root.userData.hit||0)+1;root.traverse(c=>{if(c.isMesh)c.material.color?.setHex(0xff7777)});say('NPC hit!')}
+  else if(obj.parent===world||obj.parent?.parent===world){obj.material=obj.material.clone();obj.material.color.setHex(0xf5d36a);obj.userData.vel?.add(direction.clone().multiplyScalar(3))}
+ }else say('Bang!');
+}
+function desktopShoot(){const dir=new THREE.Vector3();camera.getWorldDirection(dir);shoot(camera.getWorldPosition(new THREE.Vector3()),dir)}
+document.querySelectorAll('[data-gun]').forEach(b=>b.onclick=()=>{
+ activeGun=b.dataset.gun;gunName.textContent=activeGun.toUpperCase();
+ if(activeGun==='Blaster')buildBlaster();else buildPistol();
+ say(activeGun+' equipped');
+});
+document.querySelector('#spawnBox').onclick=spawnBox;
+document.querySelector('#spawnBall').onclick=spawnBall;
+document.querySelector('#spawnDummy').onclick=spawnDummy;
+document.querySelector('#fireBtn').onclick=desktopShoot;
+document.querySelector('#importBtn').onclick=()=>document.querySelector('#modelInput').click();
+document.querySelector('#modelInput').addEventListener('change',async e=>{
+ const file=e.target.files[0];if(!file)return;
+ try{
+  const text=await file.text();const obj=new OBJLoader().parse(text);
+  const box=new THREE.Box3().setFromObject(obj);const size=box.getSize(new THREE.Vector3());
+  if(!isFinite(size.y)||size.length()===0)throw Error('No mesh geometry found');
+  obj.position.sub(box.getCenter(new THREE.Vector3()));
+  const scale=1.8/Math.max(size.y,.001);obj.scale.setScalar(scale);
+  obj.traverse(c=>{if(c.isMesh){c.material=new THREE.MeshStandardMaterial({color:0xb6c3d2,roughness:.8});c.castShadow=true;c.receiveShadow=true;c.userData.npcRoot=obj}});
+  obj.position.x=player.x;obj.position.z=player.z-3;obj.position.y=1;
+  npcGroup.add(obj);npcs.push(obj);say('Imported '+file.name+' as static NPC');
+ }catch(err){console.error(err);say('OBJ import failed: '+err.message)}
+ e.target.value='';
+});
+document.querySelector('#clearNPCs').onclick=()=>{for(const n of [...npcs])npcGroup.remove(n);npcs.length=0;say('NPCs cleared')};
+document.querySelector('#reset').onclick=()=>{for(const p of [...props])world.remove(p);props.length=0;say('Props cleared')};
+document.querySelector('#menuToggle').onclick=()=>{hiddenMenu=!hiddenMenu;document.querySelector('#menu').style.display=hiddenMenu?'none':'block'};
+document.addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE')spawnBox();if(e.code==='KeyQ')spawnBall();if(e.code==='Space')desktopShoot()});
+document.addEventListener('keyup',e=>keys[e.code]=false);
+renderer.domElement.addEventListener('click',()=>{if(!renderer.xr.isPresenting&&!locked)renderer.domElement.requestPointerLock()});
+document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
+document.addEventListener('mousemove',e=>{if(!locked)return;yaw-=e.movementX*.002;pitch-=e.movementY*.002;pitch=Math.max(-1.45,Math.min(1.45,pitch));camera.rotation.order='YXZ';camera.rotation.set(pitch,yaw,0)});
+document.addEventListener('mousedown',e=>{if(e.button===0&&locked)desktopShoot()});
+
+// WebXR controller ray + trigger. Controller aim is taken from its world -Z axis.
+const controllers=[];
+for(let i=0;i<2;i++){
+ const c=renderer.xr.getController(i);scene.add(c);controllers.push(c);
+ const grip=renderer.xr.getControllerGrip(i);scene.add(grip);
+ c.addEventListener('selectstart',()=>{const o=new THREE.Vector3();const d=new THREE.Vector3(0,0,-1).applyQuaternion(c.quaternion);c.getWorldPosition(o);shoot(o,d)});
+ const rayLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3(0,0,-2)]),new THREE.LineBasicMaterial({color:0x8df5ff}));
+ c.add(rayLine);
+}
+function update(dt){
+ weaponRig.position.z+=(-.62-weaponRig.position.z)*Math.min(1,dt*18);
+ weaponRig.rotation.x+=(-.04-weaponRig.rotation.x)*Math.min(1,dt*18);
+ if(!renderer.xr.isPresenting){
+  const forward=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
+  const right=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+  const move=new THREE.Vector3();
+  if(keys.KeyW)move.add(forward);if(keys.KeyS)move.sub(forward);if(keys.KeyD)move.add(right);if(keys.KeyA)move.sub(right);
+  if(move.lengthSq())move.normalize().multiplyScalar(4.5*dt);
+  player.add(move);camera.position.set(player.x,1.7,player.z);
+ }
+ for(const p of props){
+  p.userData.vel.y-=9.8*dt;p.position.addScaledVector(p.userData.vel,dt);
+  if(p.position.y<.35){p.position.y=.35;p.userData.vel.y=Math.abs(p.userData.vel.y)*.48;p.userData.vel.x*=.96;p.userData.vel.z*=.96}
+  p.rotation.x+=p.userData.vel.z*dt*.4;p.rotation.z-=p.userData.vel.x*dt*.4;
+  if(Math.abs(p.position.x)>45||Math.abs(p.position.z)>45){p.position.set(0,1,0)}
+ }
+ // Gentle idle movement for imported/dummy NPCs.
+ for(const n of npcs){n.userData.idle=(n.userData.idle||0)+dt;n.position.y=0.025*Math.sin(n.userData.idle*2)}
+}
+renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.04);update(dt);renderer.render(scene,camera)});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+say('Welcome to Seb Sandbox');
+</script>
+</body>
+</html>
